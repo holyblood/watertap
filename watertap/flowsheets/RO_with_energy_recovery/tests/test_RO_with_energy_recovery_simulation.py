@@ -41,6 +41,7 @@ from watertap.flowsheets.RO_with_energy_recovery.RO_with_energy_recovery import 
     display_state,
     display_design,
     collect_intermediate_values,
+    set_ro_pressure_drop_fault,
     ERDtype,
 )
 
@@ -88,6 +89,9 @@ class TestROwithPX:
         assert isinstance(fs.M1.pressure_equality_constraints, Constraint)
         # RO
         assert isinstance(fs.RO.deltaP, Var)
+        assert value(fs.RO.feed_side.pressure_drop_fault) == 0
+        assert not fs.RO.feed_side.eq_pressure_change[0].active
+        assert fs.RO.feed_side.eq_pressure_change_with_fault.active
 
         # additional expressions
         assert isinstance(fs.costing.annual_water_production, Expression)
@@ -387,6 +391,12 @@ PXR brine out: 0.528 kg/s, 67424 ppm, 1.0 bar
         assert intermediate["net_driving_pressure_Pa"] > 0
         assert intermediate["ro_water_flux"] > 0
         assert intermediate["ro_salt_flux"] > 0
+
+        normal_drop = intermediate["ro_pressure_drop_Pa"]
+        set_ro_pressure_drop_fault(m, 1e5)
+        optimize(m, solver=solver)
+        faulted = collect_intermediate_values(m)
+        assert faulted["ro_pressure_drop_Pa"] > normal_drop
 
 
 class TestROwithTurbine:

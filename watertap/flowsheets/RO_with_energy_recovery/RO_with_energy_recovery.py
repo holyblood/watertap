@@ -19,6 +19,7 @@ from pyomo.environ import (
     Param,
     TransformationFactory,
     assert_optimal_termination,
+    units as pyunits,
 )
 from pyomo.network import Arc
 from idaes.core import FlowsheetBlock
@@ -89,6 +90,45 @@ def main(erd_type=ERDtype.pressure_exchanger, RO_1D=False):
     return m
 
 
+def add_ro_pressure_drop_fault(m):
+    """Add an optional, propagating pressure-loss fault to the 0D RO model.
+
+    The normal calculated friction loss remains in the equation.  A positive
+    fault value adds an unexplained pressure loss to the RO feed channel, so it
+    changes the retentate pressure and all coupled downstream model results.
+    The default value is zero and therefore reproduces the normal model.
+    """
+    fs = m.fs
+    channel = fs.RO.feed_side
+    channel.eq_pressure_change[0].deactivate()
+    channel.pressure_drop_fault = Param(
+        initialize=0.0,
+        mutable=True,
+        units=pyunits.Pa,
+        doc="Additional RO feed-channel pressure loss used for fault injection",
+    )
+    channel.eq_pressure_change_with_fault = Constraint(
+        expr=fs.RO.deltaP[0]
+        == sum(
+            channel.dP_dx[0, x] * channel.length / channel.nfe
+            for x in channel.length_domain
+        )
+        - channel.pressure_drop_fault
+    )
+    iscale.constraint_scaling_transform(channel.eq_pressure_change_with_fault, 1e-5)
+
+
+def set_ro_pressure_drop_fault(m, gap_Pa=0.0):
+    """Set a nonnegative additional RO pressure loss in Pa."""
+    if gap_Pa < 0:
+        raise ValueError("RO pressure-drop fault gap must be nonnegative")
+    if not hasattr(m.fs.RO.feed_side, "pressure_drop_fault"):
+        raise NotImplementedError(
+            "RO pressure-drop fault injection is currently available only for RO_1D=False"
+        )
+    m.fs.RO.feed_side.pressure_drop_fault.set_value(gap_Pa)
+
+
 def build(erd_type=ERDtype.pressure_exchanger, RO_1D=False):
     # flowsheet set up
     m = ConcreteModel()
@@ -121,6 +161,7 @@ def build(erd_type=ERDtype.pressure_exchanger, RO_1D=False):
             mass_transfer_coefficient=MassTransferCoefficient.calculated,
             concentration_polarization_type=ConcentrationPolarizationType.calculated,
         )
+        add_ro_pressure_drop_fault(m)
 
     # --- ERD blocks ---
     if erd_type == ERDtype.pressure_exchanger:
