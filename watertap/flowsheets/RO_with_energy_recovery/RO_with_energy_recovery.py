@@ -247,6 +247,11 @@ def set_operating_conditions(
 
     m.fs.feed.properties[0].flow_vol_phase["Liq"]
     m.fs.feed.properties[0].mass_frac_phase_comp["Liq", "NaCl"]
+    # Construct the feed properties used by downstream reporting before the
+    # state is calculated.  Constructing them only after a solve would leave
+    # their newly-created variables without solved values.
+    m.fs.feed.properties[0].conc_mass_phase_comp["Liq", "NaCl"]
+    m.fs.feed.properties[0].pressure_osm_phase["Liq"]
 
     # set scaling factors
     iscale.set_scaling_factor(
@@ -289,6 +294,9 @@ def set_operating_conditions(
         salt_passage=0.01,
         solver=solver,
     )
+    # Preserve the initialization pressure because optimization subsequently
+    # changes the pump/RO inlet pressure.
+    m.fs._initial_operating_pressure_Pa = operating_pressure
     m.fs.P1.control_volume.properties_out[0].pressure.fix(operating_pressure)
 
     # RO unit
@@ -354,6 +362,48 @@ def set_operating_conditions(
             "that too many or not enough variables are fixed for a "
             "simulation.".format(degrees_of_freedom(m))
         )
+
+
+def collect_intermediate_values(m):
+    """Return Graph/RCA-ready intermediate values from a solved RO flowsheet.
+
+    Water and salt fluxes are membrane-average mass fluxes in kg/m2/s.  The RO
+    pressure drop is reported as a positive loss.  Net driving pressure is the
+    average of the local mechanical pressure difference minus the local
+    osmotic-pressure difference used by the solution-diffusion flux equation.
+    """
+    fs = m.fs
+    ro = fs.RO
+    points = tuple(ro.difference_elements)
+
+    def local_net_driving_pressure(x):
+        feed = ro.feed_side.properties[0, x]
+        interface = ro.feed_side.properties_interface[0, x]
+        permeate = ro.permeate_side[0, x]
+        return value(
+            (feed.pressure - permeate.pressure)
+            - (
+                interface.pressure_osm_phase["Liq"]
+                - permeate.pressure_osm_phase["Liq"]
+            )
+        )
+
+    return {
+        "feed_nacl_concentration_kg_m3": value(
+            fs.feed.properties[0].conc_mass_phase_comp["Liq", "NaCl"]
+        ),
+        "feed_osmotic_pressure_Pa": value(
+            fs.feed.properties[0].pressure_osm_phase["Liq"]
+        ),
+        "initial_operating_pressure_Pa": fs._initial_operating_pressure_Pa,
+        "ro_pressure_drop_Pa": -value(ro.deltaP[0]),
+        "net_driving_pressure_Pa": sum(
+            local_net_driving_pressure(x) for x in points
+        )
+        / len(points),
+        "ro_water_flux": value(ro.flux_mass_phase_comp_avg[0, "Liq", "H2O"]),
+        "ro_salt_flux": value(ro.flux_mass_phase_comp_avg[0, "Liq", "NaCl"]),
+    }
 
 
 def solve(blk, solver=None, tee=False, check_termination=True):

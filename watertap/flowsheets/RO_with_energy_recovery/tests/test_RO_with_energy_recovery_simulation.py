@@ -40,6 +40,7 @@ from watertap.flowsheets.RO_with_energy_recovery.RO_with_energy_recovery import 
     display_system,
     display_state,
     display_design,
+    collect_intermediate_values,
     ERDtype,
 )
 
@@ -368,6 +369,24 @@ PXR brine out: 0.528 kg/s, 67424 ppm, 1.0 bar
             2.250, rel=1e-3
         )
         assert value(m.fs.costing.LCOW) == pytest.approx(0.4155, rel=1e-3)
+
+        intermediate = collect_intermediate_values(m)
+        assert set(intermediate) == {
+            "feed_nacl_concentration_kg_m3",
+            "feed_osmotic_pressure_Pa",
+            "initial_operating_pressure_Pa",
+            "ro_pressure_drop_Pa",
+            "net_driving_pressure_Pa",
+            "ro_water_flux",
+            "ro_salt_flux",
+        }
+        assert intermediate["feed_nacl_concentration_kg_m3"] > 0
+        assert intermediate["feed_osmotic_pressure_Pa"] > 0
+        assert intermediate["initial_operating_pressure_Pa"] > 0
+        assert intermediate["ro_pressure_drop_Pa"] > 0
+        assert intermediate["net_driving_pressure_Pa"] > 0
+        assert intermediate["ro_water_flux"] > 0
+        assert intermediate["ro_salt_flux"] > 0
 
 
 class TestROwithTurbine:
